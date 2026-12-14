@@ -1,0 +1,149 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Bhoomi Atlas — prototype</title>
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<style>
+:root{--ink:#1d2433;--mut:#667085;--brand:#8a3ffc;--bg:#fff;--line:#e4e7ec}
+*{box-sizing:border-box}
+body{margin:0;font:14px/1.45 system-ui,sans-serif;color:var(--ink);display:flex;flex-direction:column;height:100dvh}
+header{display:flex;gap:8px;align-items:center;padding:10px 14px;border-bottom:1px solid var(--line);flex-wrap:wrap}
+header b{font-size:18px;color:var(--brand);margin-right:8px}
+input,select,button{font:inherit;padding:7px 10px;border:1px solid var(--line);border-radius:8px;background:#fff;color:inherit}
+button{cursor:pointer}
+button.pri{background:var(--brand);border-color:var(--brand);color:#fff}
+#q{width:200px}
+main{flex:1;display:flex;min-height:0}
+#list{width:300px;overflow:auto;border-right:1px solid var(--line)}
+.row{padding:12px 14px;border-bottom:1px solid var(--line);cursor:pointer}
+.row:hover,.row.on{background:#f6f1ff}
+.row small,.mut{color:var(--mut)}
+#map{flex:1}
+#panel{width:360px;overflow:auto;border-left:1px solid var(--line);padding:16px;display:none}
+#panel.open{display:block}
+h2{margin:0 0 2px;font-size:19px}h3{margin:18px 0 6px;font-size:14px}
+.facts{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:12px}
+.facts div{border:1px solid var(--line);border-radius:8px;padding:8px}
+.facts span{display:block;color:var(--mut);font-size:12px}
+.tag{display:inline-block;background:#f2f4f7;border-radius:99px;padding:2px 9px;margin:4px 4px 0 0;font-size:12px}
+progress{width:100%;accent-color:var(--brand)}
+.form{display:grid;gap:8px}.form label{display:grid;gap:2px;font-size:12px;color:var(--mut)}
+.pin{width:18px;height:18px;border-radius:50% 50% 50% 0;transform:rotate(-45deg);background:var(--brand);border:2px solid #fff;box-shadow:0 1px 5px #0008}
+dialog{border:0;border-radius:12px;padding:18px;max-width:92vw;box-shadow:0 10px 40px #0005}
+table{border-collapse:collapse}td,th{border:1px solid var(--line);padding:6px 10px;text-align:left}
+.key i{display:inline-block;width:10px;height:10px;border-radius:2px;margin:0 4px 0 10px}
+@media(max-width:800px){main{flex-direction:column}#list{width:auto;height:30%;border:0;border-bottom:1px solid var(--line)}#map{min-height:200px}#panel{position:fixed;inset:35% 0 0 0;width:auto;background:#fff;z-index:2000;border-top:1px solid var(--line)}}
+</style>
+</head>
+<body>
+<header>
+  <b>Bhoomi Atlas</b>
+  <input id="q" type="search" placeholder="Search venture or area" aria-label="Search">
+  <select id="appr" aria-label="Approval"><option value="">Any approval</option><option>HMDA</option><option>DTCP</option><option>APCRDA</option></select>
+  <select id="bud" aria-label="Budget"><option value="0">Any budget</option><option value="2000000">Up to ₹20 L</option><option value="4000000">Up to ₹40 L</option><option value="7000000">Up to ₹70 L</option></select>
+  <select id="size" aria-label="Plot size"><option value="0">Any plot size</option><option value="150">150+ sq yd</option><option value="200">200+ sq yd</option><option value="300">300+ sq yd</option></select>
+  <button id="favBtn">♡ Favourites</button>
+  <button id="cmpBtn">Compare (0)</button>
+  <span class="mut">Demo data — all ventures are fictional</span>
+</header>
+<main>
+  <div id="list"></div>
+  <div id="map"></div>
+  <aside id="panel"></aside>
+</main>
+<dialog id="dlg"></dialog>
+<script>
+// name, area, lat, lng, approval, rate per sq yd, progress %, developer
+const V = [
+ ["Neem Grove","Shadnagar",17.071,78.205,"HMDA",14500,70,"Sample Developers A"],
+ ["Lakeview Meadows","Sadashivpet",17.620,77.950,"DTCP",9800,45,"Sample Developers B"],
+ ["Sunrise Acres","Bibinagar",17.470,78.790,"HMDA",16800,85,"Sample Developers A"],
+ ["Palm County","Sangareddy",17.625,78.085,"HMDA",19500,30,"Sample Developers C"],
+ ["Green Furrow","Yadadri",17.590,78.945,"DTCP",8200,100,"Sample Developers B"],
+ ["Riverstone Park","Kandukur",17.075,78.490,"HMDA",22000,60,"Sample Developers C"],
+ ["Capital Orchard","Amaravati",16.515,80.515,"APCRDA",27000,40,"Sample Developers D"],
+ ["Mango Ridge","Ghatkesar",17.450,78.685,"HMDA",31000,90,"Sample Developers D"],
+ ["Kompally Greens","Kompally",17.540,78.480,"HMDA",26000,50,"Sample Developers A"],
+].map((a,id)=>{const [name,area,lat,lng,appr,rate,done,dev]=a;
+  // 5 x 8 plot grid; sizes and statuses are generated sample values
+  const plots=Array.from({length:40},(_,i)=>({no:i+1,r:Math.floor(i/8),c:i%8,
+    size:[150,167,200,267,300][(Math.floor(i/8)+id)%5],
+    status:["Available","Available","Available","Booked","Sold"][(i*7+id*3+(i>>2))%5]}));
+  const sizes=plots.map(p=>p.size);
+  return {id,name,area,lat,lng,appr,rate,done,dev,plots,min:Math.min(...sizes),max:Math.max(...sizes)}});
+
+const $=s=>document.querySelector(s);
+const money=n=>n>=1e7?"₹"+(n/1e7).toFixed(2)+" Cr":"₹"+(n/1e5).toFixed(1)+" L";
+const load=k=>{try{return new Set(JSON.parse(localStorage.getItem(k))||[])}catch{return new Set()}};
+const favs=load("ba-fav"), cmp=new Set();
+let onlyFav=false, current=null;
+const COL={Available:"#22c55e",Booked:"#f59e0b",Sold:"#ef4444"};
+
+const map=L.map("map").setView([17.2,79],8);
+L.tileLayer("https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}",{maxZoom:19,attribution:"Imagery © Esri and contributors"}).addTo(map);
+L.tileLayer("https://server.arcgisonline.com/ArcGIS/rest/services/Reference/World_Boundaries_and_Places/MapServer/tile/{z}/{y}/{x}",{maxZoom:19}).addTo(map);
+const pins=L.layerGroup().addTo(map), layout=L.layerGroup().addTo(map);
+
+function visible(){
+  const q=$("#q").value.trim().toLowerCase(), a=$("#appr").value, b=+$("#bud").value, s=+$("#size").value;
+  // a venture matches if one plot satisfies size and budget together
+  return V.filter(v=>(!q||(v.name+" "+v.area).toLowerCase().includes(q))&&(!a||v.appr===a)
+    &&(!onlyFav||favs.has(v.id))&&v.plots.some(p=>p.size>=s&&(!b||p.size*v.rate<=b)));
+}
+function render(){
+  const vs=visible();
+  $("#list").innerHTML=`<div class="row mut">${vs.length} venture${vs.length===1?"":"s"}</div>`+vs.map(v=>`<div class="row ${current===v.id?"on":""}" data-id="${v.id}" tabindex="0"><b>${v.name}</b> ${favs.has(v.id)?"♥":""}<br><small>${v.area} · ${v.appr}</small><br>${money(v.min*v.rate)} – ${money(v.max*v.rate)}</div>`).join("");
+  pins.clearLayers();
+  vs.forEach(v=>L.marker([v.lat,v.lng],{title:v.name,icon:L.divIcon({className:"",html:'<div class="pin"></div>',iconSize:[18,18],iconAnchor:[9,18]})}).on("click",()=>open(v.id)).addTo(pins));
+  $("#cmpBtn").textContent=`Compare (${cmp.size})`;
+  $("#favBtn").className=onlyFav?"pri":"";
+}
+function drawLayout(v){
+  layout.clearLayers();
+  const h=.00022,w=.00018;
+  v.plots.forEach(p=>{const y=v.lat+.0007-p.r*(h+.00006)-(p.r>>1)*.00004, x=v.lng-.00075+p.c*w;
+    L.rectangle([[y-h,x],[y,x+w*.92]],{color:"#fff",weight:1,fillColor:COL[p.status],fillOpacity:.75})
+     .bindPopup(`<b>Plot ${p.no}</b><br>${p.size} sq yd · ${money(p.size*v.rate)}<br>${p.status}`).addTo(layout)});
+}
+function open(id){
+  const v=V[id];current=id;
+  const free=v.plots.filter(p=>p.status==="Available").length;
+  $("#panel").className="open";
+  $("#panel").innerHTML=`<button id="x" style="float:right" aria-label="Close">✕</button>
+  <h2>${v.name}</h2><div class="mut">${v.area} · by ${v.dev}</div><span class="tag">${v.appr}</span><span class="tag">RERA: sample</span>
+  <div class="facts"><div><span>Rate per sq yd</span>₹${v.rate.toLocaleString("en-IN")}</div><div><span>Plot sizes</span>${v.min}–${v.max} sq yd</div>
+  <div><span>Plot prices</span>${money(v.min*v.rate)} – ${money(v.max*v.rate)}</div><div><span>Available</span>${free} of ${v.plots.length}</div></div>
+  <h3>Development ${v.done}%</h3><progress max="100" value="${v.done}"></progress>
+  <p class="key">Tap a plot on the map.<br><i style="background:${COL.Available}"></i>Available<i style="background:${COL.Booked}"></i>Booked<i style="background:${COL.Sold}"></i>Sold</p>
+  <button id="fav">${favs.has(id)?"♥ Saved":"♡ Save"}</button> <button id="cmp">${cmp.has(id)?"Remove from compare":"Add to compare"}</button>
+  <h3>Amenities</h3>${["40 ft roads","Water line","Drainage","Street lights","Park"].map(t=>`<span class="tag">${t}</span>`).join("")}
+  <h3>EMI calculator</h3><div class="form"><label>Loan amount (₹)<input id="amt" type="number" min="0" value="${Math.round(v.min*v.rate*.7)}"></label>
+  <label>Interest % per year<input id="int" type="number" min="0" step="0.1" value="9"></label><label>Years<input id="yrs" type="number" min="1" value="15"></label><b id="emi"></b></div>
+  <h3>Enquire</h3><form class="form" id="enq"><input required placeholder="Your name" aria-label="Your name"><input required type="tel" pattern="[0-9]{10}" placeholder="10-digit mobile" aria-label="Mobile"><button class="pri">Request a call back</button><span id="sent" class="mut"></span></form>`;
+  const emi=()=>{const P=+$("#amt").value,r=$("#int").value/1200,n=$("#yrs").value*12;
+    const m=!n?0:r?P*r/(1-(1+r)**-n):P/n;$("#emi").textContent=`EMI: ₹${Math.round(m).toLocaleString("en-IN")} / month`};
+  ["#amt","#int","#yrs"].forEach(s=>$(s).oninput=emi);emi();
+  $("#x").onclick=()=>{current=null;$("#panel").className="";layout.clearLayers();resize();map.setView([17.2,79],8);render()};
+  $("#fav").onclick=()=>{favs.has(id)?favs.delete(id):favs.add(id);localStorage.setItem("ba-fav",JSON.stringify([...favs]));open(id)};
+  $("#cmp").onclick=()=>{if(cmp.has(id))cmp.delete(id);else if(cmp.size<3)cmp.add(id);else return alert("Compare up to 3 ventures");open(id)};
+  $("#enq").onsubmit=e=>{e.preventDefault();e.target.reset();$("#sent").textContent="Demo only — nothing was sent."};
+  resize();drawLayout(v);map.setView([v.lat,v.lng],18);render();
+}
+const resize=()=>map.invalidateSize({animate:false});
+$("#list").onclick=e=>{const r=e.target.closest("[data-id]");if(r)open(+r.dataset.id)};
+$("#list").onkeydown=e=>{if(e.key==="Enter")$("#list").onclick(e)};
+["#q","#appr","#bud","#size"].forEach(s=>$(s).oninput=render);
+$("#favBtn").onclick=()=>{onlyFav=!onlyFav;render()};
+$("#cmpBtn").onclick=()=>{
+  const c=[...cmp].map(i=>V[i]);
+  const rows=[["Area",v=>v.area],["Approval",v=>v.appr],["Rate / sq yd",v=>"₹"+v.rate.toLocaleString("en-IN")],["Starting price",v=>money(v.min*v.rate)],["Development",v=>v.done+"%"]];
+  $("#dlg").innerHTML=(c.length?`<table><tr><th></th>${c.map(v=>`<th>${v.name}</th>`).join("")}</tr>${rows.map(([n,f])=>`<tr><th>${n}</th>${c.map(v=>`<td>${f(v)}</td>`).join("")}</tr>`).join("")}</table>`:"<p>Open a venture and choose “Add to compare”.</p>")+'<form method="dialog"><p><button>Close</button></p></form>';
+  $("#dlg").showModal();
+};
+render();
+</script>
+</body>
+</html>
